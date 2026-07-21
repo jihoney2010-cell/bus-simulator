@@ -18,7 +18,7 @@
         input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%; background: #3b82f6; cursor: pointer; margin-top: -6px; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
         input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; cursor: pointer; background: #e2e8f0; border-radius: 2px; }
         
-        #map { height: 380px; width: 100%; z-index: 1; }
+        #map { height: 380px; width: 100%; min-height: 380px; z-index: 1; }
         .active-route { border-color: #3b82f6 !important; background-color: #eff6ff !important; }
     </style>
 </head>
@@ -170,7 +170,6 @@
     </div>
 
     <script>
-        // 핵심 노선 데이터
         const routesData = [
             { id: 0, line: '14번', demand: 18260, baseInterval: 12, currentInterval: 12, baseTime: 49.5 },
             { id: 1, line: '12번', demand: 8144, baseInterval: 14, currentInterval: 14, baseTime: 44.7 },
@@ -199,7 +198,7 @@
             { id: 24, line: '600번', demand: 2600, baseInterval: 35, currentInterval: 35, baseTime: 69.9 }
         ];
 
-        // 14번 노선 내장 위도/경도 데이터 (API 불필요, 100% 즉시 로딩)
+        // 14번 노선 내장 위도/경도 데이터
         const predefinedRouteStops = {
             0: [
                 { name: "방아다리공원 (기점)", lat: 36.7872, lng: 127.1265, isEssential: true },
@@ -220,7 +219,6 @@
             ]
         };
 
-        // 기본 가상 정류장 생성기
         for(let i=1; i<25; i++) {
             predefinedRouteStops[i] = [
                 { name: `${routesData[i].line} 기점`, lat: 36.8000 + (i*0.002), lng: 127.1300, isEssential: true },
@@ -253,7 +251,14 @@
             renderDashboardTable();
             renderSimRouteList();
             updateAllDashboards();
-            selectSimRoute(0); // 14번 노선 기본 선택
+
+            // 지도가 화면에 완전히 배치된 후 강제 렌더링 (0.3초 대기)
+            setTimeout(() => {
+                if (map) {
+                    map.invalidateSize();
+                    selectSimRoute(0);
+                }
+            }, 300);
         };
 
         function renderDashboardTable() {
@@ -334,7 +339,8 @@
 
         function initSimulatorMap() {
             map = L.map('map').setView([36.815, 127.145], 12);
-            L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
                 attribution: '&copy; OpenStreetMap'
             }).addTo(map);
         }
@@ -360,7 +366,8 @@
 
         function selectSimRoute(idx) {
             document.querySelectorAll('[id^="sim-route-item-"]').forEach(el => el.classList.remove('active-route'));
-            document.getElementById(`sim-route-item-${idx}`).classList.add('active-route');
+            const targetItem = document.getElementById(`sim-route-item-${idx}`);
+            if (targetItem) targetItem.classList.add('active-route');
             
             simCurrentRoute = routesData[idx];
             document.getElementById('sim-current-route').innerText = simCurrentRoute.line;
@@ -370,7 +377,6 @@
             congEl.innerText = baseCong.toFixed(1) + '%';
             congEl.className = `text-3xl font-black ${baseCong >= 200 ? 'text-rose-400' : 'text-emerald-300'}`;
 
-            // 정류장 데이터 불러오기
             simStops = predefinedRouteStops[idx].map((s, i) => ({ ...s, id: i, active: true }));
             renderSimStopsUI();
             updateSimMapAndResults();
@@ -413,9 +419,9 @@
                 if(stop.active) {
                     activeCoords.push([stop.lat, stop.lng]);
                     const marker = L.circleMarker([stop.lat, stop.lng], {
-                        radius: stop.isEssential ? 7 : 5,
-                        fillColor: stop.isEssential ? '#ef4444' : '#3b82f6',
-                        color: '#fff', weight: 2, fillOpacity: 1
+                        radius: stop.isEssential ? 8 : 6,
+                        fillColor: stop.isEssential ? '#ef4444' : '#2563eb',
+                        color: '#ffffff', weight: 2, fillOpacity: 1
                     }).addTo(map).bindPopup(`<b class="text-xs">${stop.name}</b>`);
                     markers.push(marker);
                 } else {
@@ -424,8 +430,8 @@
             });
 
             if(activeCoords.length > 1) {
-                polyline = L.polyline(activeCoords, {color: '#3b82f6', weight: 5, opacity: 0.9}).addTo(map);
-                map.fitBounds(polyline.getBounds(), {padding: [40, 40]}); 
+                polyline = L.polyline(activeCoords, {color: '#2563eb', weight: 6, opacity: 0.9}).addTo(map);
+                map.fitBounds(polyline.getBounds(), {padding: [30, 30]}); 
             }
 
             const newTime = Math.max(10, simCurrentRoute.baseTime - (removedCount * STOP_DELAY));
