@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>천안시 대중교통 최적화 종합 시뮬레이터 (V6.0)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { background-color: #f8fafc; font-family: 'Pretendard', sans-serif; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        
+        /* Slider Styling */
+        input[type=range] { -webkit-appearance: none; width: 100%; background: transparent; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 16px; width: 16px; border-radius: 50%; background: #3b82f6; cursor: pointer; margin-top: -6px; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; cursor: pointer; background: #e2e8f0; border-radius: 2px; }
+        
+        #map { height: 350px; width: 100%; z-index: 1; }
+        .loading-overlay { position: absolute; inset: 0; background: rgba(255,255,255,0.85); z-index: 1000; display: flex; flex-direction: column; justify-content: center; align-items: center; border-radius: 0.75rem; }
+        .active-route { border-color: #3b82f6 !important; background-color: #eff6ff !important; }
+    </style>
+</head>
+<body class="p-4 md:p-8 text-slate-800 space-y-8">
+
+    <!-- ==========================================
+         [섹션 1] 핵심 노선 대형 시뮬레이터 (대시보드)
+         ========================================== -->
+    <div class="max-w-[1400px] mx-auto space-y-6">
+        
+        <!-- 대시보드 헤더 -->
+        <div class="bg-[#1e3a8a] text-white p-6 rounded-2xl shadow-md">
+            <h1 class="text-3xl font-extrabold flex items-center gap-3">
+                🚌 천안시 핵심 25대 노선 대형 시뮬레이터
+            </h1>
+            <p class="text-blue-200 mt-2 text-sm tracking-wide">STCIS 대중교통 이용량 상위 25개 간선·지선 노선 전수 타겟 | 실시간 혼잡도 제어 및 병목 구간 진단 시스템</p>
+        </div>
+
+        <!-- KPI 카드 -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-center">
+                <span class="text-slate-500 text-sm font-bold mb-1">25개 노선 평균 혼잡도</span>
+                <span id="kpi-avg-congestion" class="text-4xl font-black text-blue-600">0%</span>
+                <span id="kpi-avg-status" class="text-xs text-red-500 font-bold mt-2 bg-red-50 w-max px-2 py-1 rounded">🚨 위험 (도시 전체 마비)</span>
+            </div>
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-center">
+                <span class="text-slate-500 text-sm font-bold mb-1">현재 과포화 노선 개수 (100% 초과)</span>
+                <div class="flex items-baseline gap-1">
+                    <span id="kpi-over-count" class="text-4xl font-black text-rose-500">0</span>
+                    <span class="text-lg font-bold text-slate-700">개 노선</span>
+                </div>
+                <span class="text-xs text-slate-400 mt-2">혼잡도 100% 초과 경고 대상</span>
+            </div>
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 flex flex-col justify-center">
+                <span class="text-slate-500 text-sm font-bold mb-1">종합 배차 최적화 효율</span>
+                <span id="kpi-efficiency" class="text-3xl font-black text-emerald-600">기존 동일</span>
+                <span class="text-xs text-slate-400 mt-2">조정 전 대비 전체 개선 비율</span>
+            </div>
+        </div>
+
+        <!-- 메인 컨트롤 패널 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            
+            <!-- 좌측: 모니터링 테이블 -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[650px]">
+                <div class="p-5 border-b border-slate-100 flex justify-between items-center">
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">📋 25대 핵심 노선 모니터링 테이블</h2>
+                        <p class="text-xs text-slate-500 mt-1">각 노선의 슬라이더를 움직여 피크타임 배차간격을 즉시 변경해 보세요.</p>
+                    </div>
+                    <button onclick="resetAllIntervals()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-2 px-3 rounded-lg transition-colors">전체 초기화</button>
+                </div>
+                
+                <div class="p-4 grid grid-cols-12 text-xs font-bold text-slate-400 text-center mb-1">
+                    <div class="col-span-3 text-left pl-2">노선번호</div>
+                    <div class="col-span-2">일일수요</div>
+                    <div class="col-span-4">배차 조정 (분)</div>
+                    <div class="col-span-3">실시간 혼잡도</div>
+                </div>
+                
+                <div id="dashboard-table" class="overflow-y-auto flex-1 p-2 space-y-1">
+                    <!-- JS Rendering -->
+                </div>
+            </div>
+
+            <!-- 우측: 차트 및 치트키 -->
+            <div class="flex flex-col gap-6 h-[650px]">
+                <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex-1 flex flex-col min-h-0">
+                    <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">📉 실시간 가장 혼잡한 노선 Top 10</h2>
+                    <p class="text-xs text-slate-500 mt-1 mb-4">위 테이블에서 배차를 조절하면 실시간으로 차트 순위와 수치가 요동칩니다.</p>
+                    <div class="relative flex-1 w-full min-h-0">
+                        <canvas id="top10Chart"></canvas>
+                    </div>
+                </div>
+
+                <div class="bg-blue-50 border border-blue-200 p-5 rounded-2xl shadow-sm shrink-0">
+                    <h3 class="font-bold text-blue-800 text-sm flex items-center gap-2 mb-2">💡 탐구대회 논리 전개 치트키</h3>
+                    <ul class="text-xs text-blue-700 space-y-1 list-disc pl-4">
+                        <li><b>데이터 필터링 명분:</b> STCIS 데이터를 기반으로 천안시 전체 수요의 82%를 담당하는 상위 핵심 노선을 선별하여 변수를 통제함 명시.</li>
+                        <li><b>신호체계와의 융합 코멘트:</b> "아무리 배차를 줄여도 혼잡도가 떨어지지 않는 상위 노선은 물리적인 정류장 통폐합이나 BRT(중앙버스전용차로) 도입이 필수적임"을 결론으로 도출.</li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 구분선 -->
+    <div class="max-w-[1400px] mx-auto border-t-2 border-dashed border-slate-300 my-10"></div>
+
+    <!-- ==========================================
+         [섹션 2] 정류장 통폐합 시뮬레이터 (지도 연동)
+         ========================================== -->
+    <div class="max-w-[1400px] mx-auto space-y-6 pb-20">
+        
+        <div class="flex flex-col items-center mb-8">
+            <h2 class="text-2xl font-extrabold text-slate-800 flex items-center gap-2">📍 노선별 정류장 통폐합 시뮬레이터</h2>
+            <p class="text-slate-500 text-sm mt-1">불필요한 정류장 제거를 통한 통행시간 단축 및 혼잡도 개선 분석 (카카오 로컬 API 연동)</p>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            
+            <!-- 좌측: 대상 노선 목록 -->
+            <div class="lg:col-span-3 bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[600px]">
+                <h3 class="font-bold text-slate-800 mb-4 flex items-center gap-2">📋 대상 노선 목록 (클릭하여 선택)</h3>
+                
+                <div class="grid grid-cols-4 text-xs font-bold text-slate-400 text-center pb-2 border-b border-slate-100 mb-2">
+                    <div class="col-span-1 text-left pl-2">노선</div>
+                    <div class="col-span-1">일일수요</div>
+                    <div class="col-span-1">기존배차</div>
+                    <div class="col-span-1">상태</div>
+                </div>
+                
+                <div id="sim-route-list" class="overflow-y-auto flex-1 pr-1 space-y-2">
+                    <!-- JS Rendering -->
+                </div>
+            </div>
+
+            <!-- 우측: 맵 및 제어 -->
+            <div class="lg:col-span-9 flex flex-col gap-4">
+                
+                <!-- 상단 헤더 띠 -->
+                <div class="bg-[#4338ca] text-white p-4 rounded-xl shadow-sm flex justify-between items-center">
+                    <div>
+                        <p class="text-indigo-200 text-xs font-bold mb-1">현재 분석 중인 노선</p>
+                        <h2 id="sim-current-route" class="text-3xl font-black">선택하세요</h2>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-indigo-200 text-xs font-bold mb-1">예측 혼잡도</p>
+                        <h2 id="sim-current-congestion" class="text-3xl font-black text-rose-300">0%</h2>
+                    </div>
+                </div>
+
+                <!-- 지도 영역 -->
+                <div class="bg-white p-2 rounded-2xl shadow-sm border border-slate-200 relative">
+                    <div id="loading" class="loading-overlay hidden">
+                        <div class="animate-spin rounded-full h-12 w-12 border-b-4 border-[#4338ca] mb-3"></div>
+                        <p class="font-bold text-[#4338ca]">카카오 API 실시간 좌표 탐색 중...</p>
+                        <p class="text-xs text-slate-500 mt-1">실제 도로망에 매핑하고 있습니다.</p>
+                    </div>
+                    <div id="map" class="rounded-xl border border-slate-100"></div>
+                </div>
+
+                <!-- 하단 컨트롤 및 결과 -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    
+                    <!-- 정류장 체크리스트 -->
+                    <div class="bg-white p-5 rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[220px]">
+                        <h3 class="font-bold text-slate-800 text-sm mb-1 flex items-center gap-2">🎛️ 정류장 활성화 제어</h3>
+                        <p class="text-xs text-slate-400 mb-3">체크를 해제하여 불필요한 정류장을 제거해보세요.</p>
+                        <div id="stop-checklist" class="overflow-y-auto flex-1 bg-slate-50 border border-slate-100 rounded-xl p-2 space-y-1">
+                            <!-- JS Rendering -->
+                        </div>
+                    </div>
+
+                    <!-- 최적화 결과 -->
+                    <div class="bg-slate-800 p-6 rounded-2xl shadow-lg text-white flex flex-col justify-center relative overflow-hidden h-[220px]">
+                        <div class="absolute -right-6 -bottom-6 opacity-10 text-8xl">✨</div>
+                        <h3 class="font-bold text-amber-400 text-sm mb-4 relative z-10">📈 최적화 시뮬레이션 결과</h3>
+                        
+                        <div class="space-y-4 relative z-10">
+                            <div class="flex justify-between items-end border-b border-slate-700 pb-2">
+                                <span class="text-slate-400 text-sm">편도 소요 시간</span>
+                                <div class="text-right">
+                                    <span id="sim-res-time" class="text-2xl font-bold">0.0분</span>
+                                    <span id="sim-res-time-diff" class="text-xs text-emerald-400 ml-2"></span>
+                                </div>
+                            </div>
+                            <div class="flex justify-between items-end border-b border-slate-700 pb-2">
+                                <span class="text-slate-400 text-sm">실질 배차 간격</span>
+                                <div class="text-right">
+                                    <span id="sim-res-interval" class="text-2xl font-bold text-blue-300">0.0분</span>
+                                    <span id="sim-res-interval-base" class="text-xs text-slate-500 ml-2">(기존 0분)</span>
+                                </div>
+                            </div>
+                            <div class="flex justify-between items-end">
+                                <span class="text-slate-400 text-sm">차내 혼잡도 개선</span>
+                                <div class="text-right">
+                                    <span id="sim-res-cong-after" class="text-2xl font-bold text-emerald-300">0%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ==========================================
+        // 1. 공통 데이터 모델 및 초기화
+        // ==========================================
+        const KAKAO_API_KEY = "8b62802080e2940bd29b58888c15ccd8"; 
+        
+        // 이미지 스크린샷 기반 사실적인 데이터 (Top 25)
+        const routesData = [
+            { id: 0, line: '14번', demand: 18260, baseInterval: 12, currentInterval: 12, baseTime: 49.5 },
+            { id: 1, line: '12번', demand: 8144, baseInterval: 14, currentInterval: 14, baseTime: 44.7 },
+            { id: 2, line: '5번', demand: 6398, baseInterval: 15, currentInterval: 15, baseTime: 63.9 },
+            { id: 3, line: '1번', demand: 6382, baseInterval: 13, currentInterval: 13, baseTime: 63.9 },
+            { id: 4, line: '11번', demand: 6006, baseInterval: 15, currentInterval: 15, baseTime: 48.6 },
+            { id: 5, line: '2번', demand: 5800, baseInterval: 16, currentInterval: 16, baseTime: 69.9 },
+            { id: 6, line: '20번', demand: 5420, baseInterval: 18, currentInterval: 18, baseTime: 44.1 },
+            { id: 7, line: '70번', demand: 5100, baseInterval: 16, currentInterval: 16, baseTime: 45.0 },
+            { id: 8, line: '100번', demand: 4950, baseInterval: 18, currentInterval: 18, baseTime: 55.5 },
+            { id: 9, line: '200번', demand: 4720, baseInterval: 20, currentInterval: 20, baseTime: 55.8 },
+            { id: 10, line: '3번', demand: 4500, baseInterval: 15, currentInterval: 15, baseTime: 40.0 },
+            { id: 11, line: '13번', demand: 4200, baseInterval: 18, currentInterval: 18, baseTime: 40.2 },
+            { id: 12, line: '900번', demand: 4100, baseInterval: 20, currentInterval: 20, baseTime: 56.4 },
+            { id: 13, line: '400번', demand: 3900, baseInterval: 22, currentInterval: 22, baseTime: 66.0 },
+            { id: 14, line: '81번', demand: 3800, baseInterval: 20, currentInterval: 20, baseTime: 41.1 },
+            { id: 15, line: '90번', demand: 3500, baseInterval: 25, currentInterval: 25, baseTime: 30.9 },
+            { id: 16, line: '24번', demand: 3400, baseInterval: 25, currentInterval: 25, baseTime: 42.9 },
+            { id: 17, line: '115번', demand: 3300, baseInterval: 25, currentInterval: 25, baseTime: 15.3 },
+            { id: 18, line: '21번', demand: 3200, baseInterval: 25, currentInterval: 25, baseTime: 49.8 },
+            { id: 19, line: '800번', demand: 3100, baseInterval: 25, currentInterval: 25, baseTime: 45.0 },
+            { id: 20, line: '201번', demand: 3000, baseInterval: 30, currentInterval: 30, baseTime: 84.0 },
+            { id: 21, line: '110번', demand: 2900, baseInterval: 30, currentInterval: 30, baseTime: 55.5 },
+            { id: 22, line: '910번', demand: 2800, baseInterval: 30, currentInterval: 30, baseTime: 58.5 },
+            { id: 23, line: '7번', demand: 2700, baseInterval: 35, currentInterval: 35, baseTime: 67.8 },
+            { id: 24, line: '600번', demand: 2600, baseInterval: 35, currentInterval: 35, baseTime: 69.9 }
+        ];
+
+        // 노선별 실제 정류장 목록 (14번 외에는 임시데이터)
+        const routeStopsData = {
+            0: ["방아다리공원", "나사렛대학교", "대하마트", "쌍용3동행정복지센터", "용암초등학교", "불당호반아파트", "불당동일하이빌3단지", "불당동일하이빌2단지", "트윈팰리스", "천안시청 서북구보건소", "백석호반1차아파트", "백석호반2차아파트", "백석그린빌아파트", "두정부경아파트", "두정세광아파트", "백석더샵아파트", "백석아이파크", "두정대우5차아파트", "두정도서관", "두정중학교", "두정경남아너스빌", "두정대우3차아파트", "두정우남아파트", "주공8단지아파트", "두정역", "두정역입구", "이안아파트 코아루아파트", "역말오거리 천안희망초", "신부우방아파트", "신부청광아파트", "종합터미널", "나은필병원(대림한숲아파트)", "천안톨게이트", "상명대학교", "단국대치대병원", "금호어울림아파트", "백석문화대", "백석대 정문", "백석대학교(운동장)"]
+        };
+        // 나머지 노선들에 가짜 정류장 생성 방지용 처리
+        for(let i=1; i<25; i++) {
+            if(!routeStopsData[i]) routeStopsData[i] = ["천안역", "종합터미널", "두정역"]; 
+        }
+
+        // 혼잡도 계산 함수: 일일 수요 / ((960분 / 배차간격) * 50명) * 100
+        function getCongestion(demand, interval) {
+            const dailyCapacity = (960 / interval) * 50; 
+            return (demand / dailyCapacity) * 100;
+        }
+
+        // 컬러 반환 함수
+        function getCongestionColor(cong) {
+            if(cong >= 200) return 'text-rose-600';
+            if(cong > 100) return 'text-orange-500';
+            return 'text-emerald-500';
+        }
+
+        window.onload = () => {
+            initDashboard();
+            initChart();
+            initSimulatorMap();
+            
+            // 초기 렌더링
+            renderDashboardTable();
+            renderSimRouteList();
+            updateAllDashboards();
+            
+            // 시뮬레이터 14번 노선 기본 선택
+            selectSimRoute(0);
+        };
+
+        // ==========================================
+        // 2. 대시보드 (섹션 1) 로직
+        // ==========================================
+        let myChart;
+        let baseAvgCongestion = 0;
+
+        function initDashboard() {
+            // 초기 평균 혼잡도 기준점 저장
+            let total = 0;
+            routesData.forEach(r => total += getCongestion(r.demand, r.baseInterval));
+            baseAvgCongestion = total / routesData.length;
+        }
+
+        function renderDashboardTable() {
+            const container = document.getElementById('dashboard-table');
+            container.innerHTML = '';
+
+            routesData.forEach((route, idx) => {
+                const cong = getCongestion(route.demand, route.currentInterval);
+                const color = getCongestionColor(cong);
+                
+                const div = document.createElement('div');
+                div.className = "grid grid-cols-12 items-center p-3 bg-white hover:bg-slate-50 border border-slate-100 rounded-xl shadow-sm transition-colors";
+                div.innerHTML = `
+                    <div class="col-span-3 font-bold text-slate-700 pl-2 text-sm">${route.line}</div>
+                    <div class="col-span-2 text-xs text-slate-500">${route.demand.toLocaleString()}명</div>
+                    <div class="col-span-4 flex items-center gap-3 pr-4">
+                        <input type="range" min="3" max="40" value="${route.currentInterval}" 
+                               oninput="onSliderChange(${idx}, this.value)" class="w-full">
+                        <span class="text-xs font-bold w-8 text-right text-blue-600">${route.currentInterval}분</span>
+                    </div>
+                    <div class="col-span-3 text-right pr-2">
+                        <span id="dash-cong-${idx}" class="font-black text-sm ${color}">${cong.toFixed(1)}%</span>
+                    </div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function onSliderChange(idx, newVal) {
+            routesData[idx].currentInterval = parseInt(newVal);
+            updateAllDashboards();
+            // 해당 행만 텍스트 리렌더링 (성능 최적화)
+            const cong = getCongestion(routesData[idx].demand, newVal);
+            const el = document.getElementById(`dash-cong-${idx}`);
+            el.innerText = cong.toFixed(1) + '%';
+            el.className = `font-black text-sm ${getCongestionColor(cong)}`;
+            el.previousElementSibling.innerText = `${newVal}분`; 
+        }
+
+        function resetAllIntervals() {
+            routesData.forEach(r => r.currentInterval = r.baseInterval);
+            renderDashboardTable();
+            updateAllDashboards();
+        }
+
+        function updateAllDashboards() {
+            let totalCong = 0;
+            let overCount = 0;
+            let chartData = [];
+
+            routesData.forEach(r => {
+                const cong = getCongestion(r.demand, r.currentInterval);
+                totalCong += cong;
+                if(cong > 100) overCount++;
+                chartData.push({ line: r.line, cong: cong });
+            });
+
+            const avgCong = totalCong / routesData.length;
+            document.getElementById('kpi-avg-congestion').innerText = avgCong.toFixed(1) + '%';
+            document.getElementById('kpi-over-count').innerText = overCount;
+            
+            const effEl = document.getElementById('kpi-efficiency');
+            if (avgCong < baseAvgCongestion) {
+                const imp = ((baseAvgCongestion - avgCong) / baseAvgCongestion * 100).toFixed(1);
+                effEl.innerText = `▲ ${imp}% 개선`;
+                effEl.className = "text-3xl font-black text-blue-600";
+            } else if (avgCong > baseAvgCongestion) {
+                const deg = ((avgCong - baseAvgCongestion) / baseAvgCongestion * 100).toFixed(1);
+                effEl.innerText = `▼ ${deg}% 악화`;
+                effEl.className = "text-3xl font-black text-rose-600";
+            } else {
+                effEl.innerText = "기존 동일";
+                effEl.className = "text-3xl font-black text-emerald-600";
+            }
+
+            updateChart(chartData);
+        }
+
+        function initChart() {
+            const ctx = document.getElementById('top10Chart').getContext('2d');
+            myChart = new Chart(ctx, {
+                type: 'bar',
+                data: { labels: [], datasets: [{ label: '혼잡도 (%)', data: [], backgroundColor: '#ef4444', borderRadius: 4 }] },
+                options: {
+                    indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: { x: { beginAtZero: true, max: 400 } }
+                }
+            });
+        }
+
+        function updateChart(data) {
+            data.sort((a, b) => b.cong - a.cong); // 내림차순 정렬
+            const top10 = data.slice(0, 10);
+            
+            myChart.data.labels = top10.map(d => d.line);
+            myChart.data.datasets[0].data = top10.map(d => d.cong);
+            myChart.data.datasets[0].backgroundColor = top10.map(d => d.cong >= 200 ? '#ef4444' : (d.cong > 100 ? '#f97316' : '#10b981'));
+            myChart.update();
+        }
+
+
+        // ==========================================
+        // 3. 시뮬레이터 (섹션 2) 로직
+        // ==========================================
+        let map, polyline;
+        let markers = [];
+        let simCurrentRoute = null;
+        let simStops = [];
+        const STOP_DELAY = 1.2;
+
+        function initSimulatorMap() {
+            map = L.map('map').setView([36.815, 127.145], 12);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; OpenStreetMap'
+            }).addTo(map);
+        }
+
+        function renderSimRouteList() {
+            const container = document.getElementById('sim-route-list');
+            container.innerHTML = '';
+
+            routesData.forEach((route, idx) => {
+                const cong = getCongestion(route.demand, route.baseInterval);
+                const statusHtml = cong > 100 
+                    ? `<span class="flex items-center justify-center gap-1 text-red-500"><div class="w-2 h-2 rounded-full bg-red-500"></div>혼잡</span>`
+                    : `<span class="flex items-center justify-center gap-1 text-emerald-500"><div class="w-2 h-2 rounded-full bg-emerald-500"></div>원활</span>`;
+
+                const div = document.createElement('div');
+                div.id = `sim-route-item-${idx}`;
+                div.className = `grid grid-cols-4 items-center p-3 rounded-xl border border-slate-200 cursor-pointer hover:bg-slate-50 transition-colors bg-white`;
+                div.onclick = () => selectSimRoute(idx);
+                
+                div.innerHTML = `
+                    <div class="col-span-1 font-bold text-slate-800 text-sm pl-2">${route.line}</div>
+                    <div class="col-span-1 text-[11px] text-slate-500 text-center">${route.demand.toLocaleString()}</div>
+                    <div class="col-span-1 text-xs text-slate-600 text-center">${route.baseInterval}분</div>
+                    <div class="col-span-1 text-[11px] font-bold text-center">${statusHtml}</div>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        async function selectSimRoute(idx) {
+            document.querySelectorAll('[id^="sim-route-item-"]').forEach(el => el.classList.remove('active-route'));
+            document.getElementById(`sim-route-item-${idx}`).classList.add('active-route');
+            
+            simCurrentRoute = routesData[idx];
+            document.getElementById('sim-current-route').innerText = simCurrentRoute.line;
+            
+            const baseCong = getCongestion(simCurrentRoute.demand, simCurrentRoute.baseInterval);
+            const congEl = document.getElementById('sim-current-congestion');
+            congEl.innerText = baseCong.toFixed(1) + '%';
+            congEl.className = `text-3xl font-black ${baseCong >= 200 ? 'text-rose-400' : (baseCong > 100 ? 'text-orange-300' : 'text-emerald-300')}`;
+
+            const stopNames = routeStopsData[idx];
+            await fetchKakaoAPIForMap(stopNames);
+        }
+
+        async function fetchKakaoAPIForMap(stopNames) {
+            document.getElementById('loading').style.display = 'flex';
+            simStops = [];
+            
+            for(let i=0; i<stopNames.length; i++) {
+                let name = stopNames[i];
+                let query = `천안 ${name} 버스정류장`; 
+                let url = `https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}&size=1`;
+                
+                try {
+                    let response = await fetch(url, { headers: { "Authorization": `KakaoAK ${KAKAO_API_KEY}` } });
+                    let data = await response.json();
+                    
+                    if (!data.documents || data.documents.length === 0) {
+                         query = `천안 ${name}`;
+                         response = await fetch(`https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent(query)}&size=1`, { headers: { "Authorization": `KakaoAK ${KAKAO_API_KEY}` }});
+                         data = await response.json();
+                    }
+
+                    if (data.documents && data.documents.length > 0) {
+                        const doc = data.documents[0];
+                        simStops.push({
+                            id: i, name: name, lat: parseFloat(doc.y), lng: parseFloat(doc.x),
+                            active: true, isEssential: (i === 0 || i === stopNames.length - 1)
+                        });
+                    }
+                } catch (error) {
+                    console.error("API Error:", error);
+                }
+                await new Promise(r => setTimeout(r, 50)); // 딜레이 단축
+            }
+
+            document.getElementById('loading').style.display = 'none';
+            renderSimStopsUI();
+            updateSimMapAndResults();
+        }
+
+        function renderSimStopsUI() {
+            const container = document.getElementById('stop-checklist');
+            container.innerHTML = '';
+
+            simStops.forEach(stop => {
+                const div = document.createElement('div');
+                div.className = `flex items-center justify-between p-2 rounded-lg border ${stop.isEssential ? 'bg-slate-200 border-slate-300' : 'bg-white border-blue-100 hover:border-blue-400'}`;
+                const checkboxHtml = stop.isEssential 
+                    ? `<input type="checkbox" checked disabled class="w-4 h-4 text-slate-400 rounded">`
+                    : `<input type="checkbox" ${stop.active ? 'checked' : ''} id="sim-chk-${stop.id}" onchange="toggleSimStop(${stop.id})" class="w-4 h-4 text-blue-600 rounded cursor-pointer">`;
+                
+                div.innerHTML = `
+                    <label class="flex items-center gap-3 cursor-pointer w-full text-xs">
+                        ${checkboxHtml}
+                        <span class="${stop.isEssential ? 'font-bold text-slate-500' : 'font-bold text-slate-700'} w-full truncate">${stop.name}</span>
+                    </label>
+                `;
+                container.appendChild(div);
+            });
+        }
+
+        function toggleSimStop(id) {
+            simStops.find(s => s.id === id).active = document.getElementById(`sim-chk-${id}`).checked;
+            updateSimMapAndResults();
+        }
+
+        function updateSimMapAndResults() {
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+            if(polyline) map.removeLayer(polyline);
+
+            let activeCoords = [];
+            let removedCount = 0;
+
+            simStops.forEach(stop => {
+                if(stop.active) {
+                    activeCoords.push([stop.lat, stop.lng]);
+                    const marker = L.circleMarker([stop.lat, stop.lng], {
+                        radius: stop.isEssential ? 6 : 4,
+                        fillColor: stop.isEssential ? '#ef4444' : '#3b82f6',
+                        color: '#fff', weight: 2, fillOpacity: 1
+                    }).addTo(map).bindPopup(`<b class="text-xs">${stop.name}</b>`);
+                    markers.push(marker);
+                } else {
+                    removedCount++;
+                }
+            });
+
+            if(activeCoords.length > 1) {
+                polyline = L.polyline(activeCoords, {color: '#4338ca', weight: 4, opacity: 0.8}).addTo(map);
+                map.fitBounds(polyline.getBounds(), {padding: [30, 30]}); 
+            }
+
+            // 결과 연산
+            const newTime = simCurrentRoute.baseTime - (removedCount * STOP_DELAY);
+            const busCount = Math.max(1, Math.round(simCurrentRoute.baseTime / simCurrentRoute.baseInterval)); 
+            const newInterval = newTime / busCount;
+            const newCongestion = getCongestion(simCurrentRoute.demand, newInterval);
+
+            document.getElementById('sim-res-time').innerText = newTime.toFixed(1) + "분";
+            document.getElementById('sim-res-time-diff').innerText = removedCount > 0 ? `(▼ ${Math.abs(removedCount * STOP_DELAY).toFixed(1)}분 감소)` : "";
+            
+            document.getElementById('sim-res-interval').innerText = newInterval.toFixed(1) + "분";
+            document.getElementById('sim-res-interval-base').innerText = `(기존 ${simCurrentRoute.baseInterval}분)`;
+            
+            const congElAfter = document.getElementById('sim-res-cong-after');
+            congElAfter.innerText = newCongestion.toFixed(1) + '%';
+            if(removedCount > 0) {
+                const prevCong = getCongestion(simCurrentRoute.demand, simCurrentRoute.baseInterval);
+                congElAfter.innerText += ` (▼ ${(prevCong - newCongestion).toFixed(1)}%p 개선!)`;
+            }
+        }
+    </script>
+</body>
+</html>
