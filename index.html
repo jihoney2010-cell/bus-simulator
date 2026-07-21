@@ -240,7 +240,7 @@
         }
 
         let myChart, map;
-        let routeLayer; // 노선과 마커를 한 번에 관리하는 레이어 그룹
+        let routeLayer; 
         let simCurrentRoute = null;
         let simStops = [];
         const STOP_DELAY = 1.2;
@@ -252,7 +252,6 @@
             renderSimRouteList();
             updateAllDashboards();
 
-            // 지도 크기 인식 후 최초 노선 자동 선택
             setTimeout(() => {
                 if (map) {
                     map.invalidateSize();
@@ -344,7 +343,6 @@
                 attribution: '&copy; OpenStreetMap'
             }).addTo(map);
             
-            // 지도 위에 덧그려질 전용 레이어 그룹 생성 (초기화 및 관리가 훨씬 안정적임)
             routeLayer = L.featureGroup().addTo(map);
         }
 
@@ -410,48 +408,61 @@
             updateSimMapAndResults();
         }
 
-        function updateSimMapAndResults() {
+        // 경로를 계산하기 위해 async 키워드 추가 (OSRM API 사용)
+        async function updateSimMapAndResults() {
             if (!routeLayer) return;
             
-            // 기존에 그려진 마커와 노선 선을 완벽하게 초기화
+            // 기존 마커 및 노선 완벽 초기화
             routeLayer.clearLayers();
 
-            let activeCoords = [];
-            let removedCount = 0;
+            let activeStops = simStops.filter(stop => stop.active);
+            let removedCount = simStops.length - activeStops.length;
 
-            // 1. 작은 동그라미 버스 정류장 그리기
-            simStops.forEach(stop => {
-                if(stop.active) {
-                    activeCoords.push([stop.lat, stop.lng]);
-                    
-                    const marker = L.circleMarker([stop.lat, stop.lng], {
-                        radius: stop.isEssential ? 7 : 5,          // 크기 설정
-                        fillColor: stop.isEssential ? '#ef4444' : '#3b82f6', // 기종점 빨간색, 나머지 파란색
-                        color: '#ffffff',                          // 하얀색 테두리
-                        weight: 2,
-                        fillOpacity: 1
-                    }).bindPopup(`<b class="text-xs">${stop.name}</b>`);
-                    
-                    routeLayer.addLayer(marker);
-                } else {
-                    removedCount++;
-                }
+            // 1. 작은 동그라미 버스 정류장 마커 그리기
+            activeStops.forEach(stop => {
+                const marker = L.circleMarker([stop.lat, stop.lng], {
+                    radius: stop.isEssential ? 7 : 5,
+                    fillColor: stop.isEssential ? '#ef4444' : '#3b82f6',
+                    color: '#ffffff',
+                    weight: 2,
+                    fillOpacity: 1
+                }).bindPopup(`<b class="text-xs">${stop.name}</b>`);
+                
+                routeLayer.addLayer(marker);
             });
 
-            // 2. 정류장들을 파란색 노선 선으로 이어주기
-            if(activeCoords.length > 1) {
-                const polyline = L.polyline(activeCoords, {
-                    color: '#3b82f6', // 파란색 선
-                    weight: 5,        // 선 굵기
-                    opacity: 0.9
-                });
-                routeLayer.addLayer(polyline);
-                
-                // 마커와 선이 모두 화면에 예쁘게 꽉 차도록 카메라 줌 자동 조절
-                map.fitBounds(routeLayer.getBounds(), {padding: [40, 40]}); 
+            // 2. 정류장들을 "실제 도로망"을 따라 파란색 선으로 잇기 (OSRM API 사용)
+            if(activeStops.length > 1) {
+                // OSRM API는 "경도,위도" 순서로 좌표를 요청합니다 (세미콜론으로 구분)
+                const coordsString = activeStops.map(stop => `${stop.lng},${stop.lat}`).join(';');
+                const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${coordsString}?overview=full&geometries=geojson`;
+
+                try {
+                    const response = await fetch(osrmUrl);
+                    const data = await response.json();
+                    
+                    if(data.routes && data.routes[0]) {
+                        // 실제 도로를 따라가는 GeoJSON 경로 데이터 생성
+                        const routeGeoJSON = data.routes[0].geometry;
+                        const routeLine = L.geoJSON(routeGeoJSON, {
+                            style: { color: '#3b82f6', weight: 5, opacity: 0.9 }
+                        });
+                        routeLayer.addLayer(routeLine);
+                        map.fitBounds(routeLine.getBounds(), {padding: [40, 40]}); 
+                    } else {
+                        throw new Error("경로를 찾을 수 없습니다.");
+                    }
+                } catch (error) {
+                    console.error("도로 경로 탐색 실패, 직선으로 대체합니다.", error);
+                    // 실패 시 기존처럼 점과 점을 잇는 직선으로 대체 (안전 장치)
+                    const fallbackCoords = activeStops.map(stop => [stop.lat, stop.lng]);
+                    const polyline = L.polyline(fallbackCoords, {color: '#3b82f6', weight: 5, opacity: 0.9});
+                    routeLayer.addLayer(polyline);
+                    map.fitBounds(polyline.getBounds(), {padding: [40, 40]});
+                }
             }
 
-            // 시뮬레이션 결과값 업데이트 
+            // 3. 시뮬레이션 결과 업데이트 로직
             const newTime = Math.max(10, simCurrentRoute.baseTime - (removedCount * STOP_DELAY));
             const busCount = Math.max(1, Math.round(simCurrentRoute.baseTime / simCurrentRoute.baseInterval)); 
             const newInterval = newTime / busCount;
