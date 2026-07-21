@@ -198,7 +198,7 @@
             { id: 24, line: '600번', demand: 2600, baseInterval: 35, currentInterval: 35, baseTime: 69.9 }
         ];
 
-        // 14번 노선 내장 위도/경도 데이터
+        // 14번 노선 위도/경도 데이터
         const predefinedRouteStops = {
             0: [
                 { name: "방아다리공원 (기점)", lat: 36.7872, lng: 127.1265, isEssential: true },
@@ -239,8 +239,8 @@
             return 'text-emerald-500';
         }
 
-        let myChart, map, polyline;
-        let markers = [];
+        let myChart, map;
+        let routeLayer; // 노선과 마커를 한 번에 관리하는 레이어 그룹
         let simCurrentRoute = null;
         let simStops = [];
         const STOP_DELAY = 1.2;
@@ -252,7 +252,7 @@
             renderSimRouteList();
             updateAllDashboards();
 
-            // 지도가 화면에 완전히 배치된 후 강제 렌더링 (0.3초 대기)
+            // 지도 크기 인식 후 최초 노선 자동 선택
             setTimeout(() => {
                 if (map) {
                     map.invalidateSize();
@@ -343,6 +343,9 @@
                 maxZoom: 19,
                 attribution: '&copy; OpenStreetMap'
             }).addTo(map);
+            
+            // 지도 위에 덧그려질 전용 레이어 그룹 생성 (초기화 및 관리가 훨씬 안정적임)
+            routeLayer = L.featureGroup().addTo(map);
         }
 
         function renderSimRouteList() {
@@ -408,32 +411,47 @@
         }
 
         function updateSimMapAndResults() {
-            markers.forEach(m => map.removeLayer(m));
-            markers = [];
-            if(polyline) map.removeLayer(polyline);
+            if (!routeLayer) return;
+            
+            // 기존에 그려진 마커와 노선 선을 완벽하게 초기화
+            routeLayer.clearLayers();
 
             let activeCoords = [];
             let removedCount = 0;
 
+            // 1. 작은 동그라미 버스 정류장 그리기
             simStops.forEach(stop => {
                 if(stop.active) {
                     activeCoords.push([stop.lat, stop.lng]);
+                    
                     const marker = L.circleMarker([stop.lat, stop.lng], {
-                        radius: stop.isEssential ? 8 : 6,
-                        fillColor: stop.isEssential ? '#ef4444' : '#2563eb',
-                        color: '#ffffff', weight: 2, fillOpacity: 1
-                    }).addTo(map).bindPopup(`<b class="text-xs">${stop.name}</b>`);
-                    markers.push(marker);
+                        radius: stop.isEssential ? 7 : 5,          // 크기 설정
+                        fillColor: stop.isEssential ? '#ef4444' : '#3b82f6', // 기종점 빨간색, 나머지 파란색
+                        color: '#ffffff',                          // 하얀색 테두리
+                        weight: 2,
+                        fillOpacity: 1
+                    }).bindPopup(`<b class="text-xs">${stop.name}</b>`);
+                    
+                    routeLayer.addLayer(marker);
                 } else {
                     removedCount++;
                 }
             });
 
+            // 2. 정류장들을 파란색 노선 선으로 이어주기
             if(activeCoords.length > 1) {
-                polyline = L.polyline(activeCoords, {color: '#2563eb', weight: 6, opacity: 0.9}).addTo(map);
-                map.fitBounds(polyline.getBounds(), {padding: [30, 30]}); 
+                const polyline = L.polyline(activeCoords, {
+                    color: '#3b82f6', // 파란색 선
+                    weight: 5,        // 선 굵기
+                    opacity: 0.9
+                });
+                routeLayer.addLayer(polyline);
+                
+                // 마커와 선이 모두 화면에 예쁘게 꽉 차도록 카메라 줌 자동 조절
+                map.fitBounds(routeLayer.getBounds(), {padding: [40, 40]}); 
             }
 
+            // 시뮬레이션 결과값 업데이트 
             const newTime = Math.max(10, simCurrentRoute.baseTime - (removedCount * STOP_DELAY));
             const busCount = Math.max(1, Math.round(simCurrentRoute.baseTime / simCurrentRoute.baseInterval)); 
             const newInterval = newTime / busCount;
